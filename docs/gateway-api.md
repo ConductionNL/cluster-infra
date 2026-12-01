@@ -14,6 +14,9 @@ laatste is het eigenlijke probleem: elke namespace die een Ingress mag maken,
 mag daarmee nginx-configuratie injecteren. Op een cluster met ~50
 gemeentetenants is dat geen theoretisch risico.
 
+Voor workloads die bij `Ingress` blijven (externe charts) neemt Traefik het
+over op hetzelfde IP, zonder DNS-wijziging: zie [traefik.md](traefik.md).
+
 Deze opzet zet Gateway API ernáást. Migratie gaat per tenant, met de Ingress en
 de HTTPRoute tegelijk in de lucht tot de eigenaar tekent.
 

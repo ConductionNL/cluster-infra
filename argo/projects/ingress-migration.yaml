@@ -1,16 +1,15 @@
 ---
 # AppProject "ingress-migration": the Traefik and edge Applications of the
-# ingress-nginx -> Traefik migration, per cluster.
+# ingress-nginx -> Traefik migration, one pair per cluster (see docs/traefik.md).
 #
-# TEMPLATE: copy to argo/projects/ingress-migration.yaml in the GitOps repo and
-# fill in the destinations. Separate from "cluster-infra" on purpose: that
-# project only targets the ArgoCD cluster itself; this one reaches the
-# clusters being migrated, and only the namespace of their LB Service.
+# Separate from "cluster-infra": that project only targets the Argo CD cluster
+# itself; this one reaches the clusters being migrated, and only the namespace
+# of their LoadBalancer Service. One destination per migrated cluster.
 #
-# Add one destination per cluster you migrate:
-#   name      = the cluster's name in ArgoCD (argocd cluster list)
-#   namespace = the namespace of the LB Service and ingress-nginx
-#               (test-accept: default)
+# Real scope: the Traefik chart needs CRDs, ClusterRoles and ClusterRoleBindings,
+# so whoever can merge into this repo's main branch effectively has
+# cluster-admin on the destination clusters. Same trust model as
+# "cluster-infra" on the Argo CD cluster; protect main accordingly.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:

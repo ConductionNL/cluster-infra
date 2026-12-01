@@ -1,6 +1,19 @@
 # Changelog
 
-## 2026-08-31 (laatste) — `open.dinkelland.nl` weer online; prevalidatie bewezen; remedie in een script
+## 2026-12-01 (laatste) — Traefik voor test-accept (ingress-nginx-migratie)
+
+Nieuw AppProject `ingress-migration` en Application `traefik-test-accept`:
+Traefik met de `kubernetesIngressNGINX`-provider naast ingress-nginx op
+test-accept (namespace `default`). Nog geen verkeer: het publieke IP blijft op
+nginx tot de selector-switch. Waarom Traefik naast Envoy Gateway, wat de
+values spiegelen en de reikwijdte van het project: [docs/traefik.md](docs/traefik.md).
+
+Voorwerk op het cluster (Helm CLI, niet via Argo CD): ingress-nginx-chart
+4.9.1 → 4.11.8 met de handmatige afwijkingen vastgelegd in de release-values
+(`allow-snippet-annotations`, 2 replicas), daarna HTTP/2 uit en
+`helm.sh/resource-policy: keep` op de LB-Service en de IngressClass `nginx`.
+
+## 2026-08-31 — `open.dinkelland.nl` weer online; prevalidatie bewezen; remedie in een script
 
 **De storing.** Aan de klantkant stond alles al goed: eigendoms-TXT, DCV-CNAME en
 site-CNAME, met een TXT-waarde identiek aan wat Cloudflare verwachtte. Toch bleef
