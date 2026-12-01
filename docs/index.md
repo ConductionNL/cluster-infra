@@ -1,5 +1,5 @@
 ---
-last_reviewed: 2026-08-22
+last_reviewed: 2026-12-01
 owner: info@conduction.nl
 ---
 
@@ -26,9 +26,12 @@ upgrade lifecycle.
 | `gateway-api-crds` | vendored Gateway API + Envoy Gateway CRDs (never pruned; see [gateway-api.md](gateway-api.md)) |
 | `envoy-gateway` | Gateway API control plane, running alongside ingress-nginx |
 | `envoy-gateway-config` | the shared `GatewayClass`, `Gateway`, `EnvoyProxy`, PROXY-protocol policy and the HTTP→HTTPS redirect |
+| `traefik-test-accept` | Traefik (`kubernetesIngressNGINX` provider) on test-accept: takes over the `nginx` Ingresses on the same LB IP; project `ingress-migration` (see [traefik.md](traefik.md)) |
 
 Each component is an Argo CD `Application` under `argo/applications/`;
-the `AppProject` lives in `argo/projects/cluster-infra.yaml`.
+the `AppProject` lives in `argo/projects/cluster-infra.yaml`. The
+ingress-nginx → Traefik migration has its own project,
+`argo/projects/ingress-migration.yaml`, because it targets other clusters.
 
 ## Pages
 
@@ -37,6 +40,9 @@ the `AppProject` lives in `argo/projects/cluster-infra.yaml`.
 - [Gateway API naast ingress-nginx](gateway-api.md) — waarom, hoe de
   onderdelen samenhangen, bootstrap-volgorde en de canary-validatie
   (uitleg + how-to).
+- [Traefik als opvolger van ingress-nginx](traefik.md) — waarom naast
+  Envoy Gateway, de selector-switch op hetzelfde IP, wie wat bezit
+  (uitleg).
 - [internet.nl — wat meetelt voor 100%](internet-nl.md) — de score-set,
   de gemeten stand per klanthost en wat er nog moet.
 - [Standaardantwoorden IPv6 voor support](mail-ipv6-support.md) — drie
