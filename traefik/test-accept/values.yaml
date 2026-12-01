@@ -1,0 +1,126 @@
+# Traefik values for the ingress-nginx migration (test-accept).
+# Derived from the live ingress-nginx configuration on 2026-12-01:
+#   source  : default/loadbalancer-ingress-nginx-controller -> Deployment/loadbalancer-ingress-nginx-controller (registry.k8s.io/ingress-nginx/controller:v1.11.8@sha256:695d79381ee6af00c7f5c9fd434f50851d7d32838ad5b2c507e416cf2084fc79)
+#   chart   : traefik/traefik 42.3.2
+# Values that mirror an nginx setting name it in a comment.
+
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+  aliasHeadersStrategy: delete   # nginx enable-underscores-in-headers=false
+
+deployment:
+  kind: Deployment
+  replicas: 2        # nginx ready pods: 2
+  terminationGracePeriodSeconds: 300
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# Copied from the nginx controller pod spec
+nodeSelector: {"kubernetes.io/os":"linux"}
+tolerations: []
+# resources: same as nginx today (requests only, no limit); resized on real use
+# after the observation phase.
+resources: {"requests":{"cpu":"100m","memory":"90Mi"}}
+affinity: {"podAntiAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":100,"podAffinityTerm":{"labelSelector":{"matchLabels":{"app.kubernetes.io/name":"traefik"}},"topologyKey":"kubernetes.io/hostname"}}]}}
+
+# IngressClass "traefik", served by the standard kubernetesIngress provider
+# below. Existing Ingresses keep their class ("nginx" -> kubernetesIngressNGINX).
+# isDefaultClass: flip to true only after the switch, and after the "nginx"
+# IngressClass lost its default flag; until then class-less Ingresses getting
+# "traefik" would be unreachable through the public IP.
+ingressClass:
+  enabled: true
+  isDefaultClass: false
+  name: traefik
+gateway:
+  enabled: false
+gatewayClass:
+  enabled: false
+
+# Traefik's own Service stays internal. The public IP stays on
+# default/loadbalancer-ingress-nginx-controller; the switch only changes that Service's selector.
+service:
+  spec:
+    type: ClusterIP
+
+providers:
+  kubernetesIngress:
+    enabled: true
+    # Only class "traefik". Without this the provider also takes Ingresses that
+    # have no class at all, which would suddenly make old class-less Ingresses live.
+    ingressClass: traefik
+    publishedService:
+      enabled: true
+      pathOverride: "default/loadbalancer-ingress-nginx-controller"
+  kubernetesCRD:
+    enabled: true
+    namespaces: ["default"]
+    defaultTLSResourcesNamespace: "default"
+    safeNaming: false     # legacy names: the entrypoint references <ns>-<name>@kubernetescrd
+  kubernetesIngressNGINX:
+    enabled: true
+    ingressClass: "nginx"
+    controllerClass: "k8s.io/ingress-nginx"
+    ingressClassByName: false
+    watchIngressWithoutClass: false
+    publishService:
+      enabled: true
+      pathOverride: "default/loadbalancer-ingress-nginx-controller"   # Ingress status keeps showing the same IP
+    proxyRequestBuffering: true        # proxy-request-buffering=on
+    clientBodyBufferSize: 8192        # client-body-buffer-size=8k
+    proxyBodySize: 1048576        # proxy-body-size=1m
+    proxyBuffering: false        # proxy-buffering=off
+    proxyBufferSize: 4096        # proxy-buffer-size=4k
+    proxyBuffersNumber: 4        # proxy-buffers-number
+    proxyConnectTimeout: 5        # proxy-connect-timeout=5
+    proxyReadTimeout: 60        # proxy-read-timeout=60
+    proxySendTimeout: 60        # proxy-send-timeout=60
+    proxyNextUpstream: "error timeout"
+    proxyNextUpstreamTries: 3        # proxy-next-upstream-tries
+    proxyNextUpstreamTimeout: 0        # proxy-next-upstream-timeout=0
+    upstreamKeepaliveTimeout: 60        # upstream-keepalive-timeout=60
+    strictValidatePathType: false        # strict-validate-path-type
+    allowSnippetAnnotations: true        # allow-snippet-annotations
+
+ports:
+  web:
+    transport:
+      respondingTimeouts:
+        readTimeout: 3600s   # also the only header timeout Traefik has (nginx: 60s)
+      lifeCycle:
+        requestAcceptGraceTimeout: 5s   # while the pod leaves the Service endpoints
+        graceTimeOut: 240s              # nginx worker-shutdown-timeout default: 240s
+  websecure:
+    transport:
+      respondingTimeouts:
+        readTimeout: 3600s   # also the only header timeout Traefik has (nginx: 60s)
+      lifeCycle:
+        requestAcceptGraceTimeout: 5s   # while the pod leaves the Service endpoints
+        graceTimeOut: 240s              # nginx worker-shutdown-timeout default: 240s
+    http:
+      middlewares:
+        - default-hsts@kubernetescrd
+
+# JSON logs and access logs: machine-readable for the migration checks
+# (the default format is colourised text).
+accessLog:
+  enabled: true
+  format: json
+log:
+  level: INFO
+  format: json
+
+extraObjects:
+  - apiVersion: traefik.io/v1alpha1
+    kind: Middleware
+    metadata:
+      name: hsts
+      namespace: default
+    spec:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        stsPreload: false

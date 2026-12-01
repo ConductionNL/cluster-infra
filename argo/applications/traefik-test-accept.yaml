@@ -1,0 +1,49 @@
+# Traefik for the ingress-nginx migration on one cluster (see docs/traefik.md).
+#
+# - Runs next to ingress-nginx, in the namespace of the LoadBalancer Service:
+#   a Service can only select pods in its own namespace. The switch changes
+#   that Service's selector; Traefik's own Service is ClusterIP.
+# - releaseName "traefik": the pods get app.kubernetes.io/instance=traefik-<namespace>.
+# - No resources-finalizer and prune off, unlike most Applications: deleting
+#   this Application must never take Traefik down. After the switch, Traefik
+#   IS the edge.
+# - ServerSideApply: the Traefik CRDs are too large for client-side apply.
+# - SkipDryRunOnMissingResource: the HSTS Middleware uses a CRD that the same
+#   sync installs.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: traefik-test-accept
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: ingress-migration
+spec:
+  project: ingress-migration
+  sources:
+    - repoURL: https://traefik.github.io/charts
+      chart: traefik
+      targetRevision: 42.3.2
+      helm:
+        releaseName: traefik
+        valueFiles:
+          - $values/traefik/test-accept/values.yaml
+    - repoURL: https://github.com/ConductionNL/cluster-infra.git
+      targetRevision: HEAD
+      ref: values
+  destination:
+    name: garden-wh2mnkj--test-accept-external
+    namespace: default
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+      - ServerSideApply=true
+      - SkipDryRunOnMissingResource=true
+    retry:
+      limit: 3
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 2m

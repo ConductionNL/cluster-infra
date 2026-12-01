@@ -1,0 +1,44 @@
+---
+# AppProject "ingress-migration": the Traefik and edge Applications of the
+# ingress-nginx -> Traefik migration, one pair per cluster (see docs/traefik.md).
+#
+# Separate from "cluster-infra": that project only targets the Argo CD cluster
+# itself; this one targets the clusters being migrated. One destination per
+# cluster, with the namespace of its LoadBalancer Service.
+#
+# Real scope: the Traefik chart needs CRDs, ClusterRoles and ClusterRoleBindings,
+# so whoever can create or change an Application in this project effectively
+# has cluster-admin on the destination clusters: through a merge into main,
+# or directly in Argo CD (kc-admins, syncbot). See docs/traefik.md.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: ingress-migration
+  namespace: argocd
+spec:
+  description: ingress-nginx -> Traefik (kubernetesIngressNGINX), Traefik + edge Applications per cluster
+
+  sourceRepos:
+    - "https://github.com/ConductionNL/cluster-infra.git"
+    - "https://traefik.github.io/charts"
+
+  destinations:
+    - name: garden-wh2mnkj--test-accept-external   # test-accept
+      namespace: default
+
+  clusterResourceWhitelist:
+    # Traefik chart: CRDs (traefik.io), ClusterRole/Binding, IngressClass "traefik".
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    # Traefik's IngressClass "traefik", and the "nginx" IngressClass that the
+    # edge Application adopts after `helm uninstall`.
+    - group: networking.k8s.io
+      kind: IngressClass
+
+  namespaceResourceWhitelist:
+    - group: "*"
+      kind: "*"
