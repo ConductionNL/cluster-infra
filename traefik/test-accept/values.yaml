@@ -21,6 +21,8 @@ podDisruptionBudget:
 # Copied from the nginx controller pod spec
 nodeSelector: {"kubernetes.io/os":"linux"}
 tolerations: []
+# resources: same as nginx today (requests only, no limit); resized on real use
+# after the observation phase.
 resources: {"requests":{"cpu":"100m","memory":"90Mi"}}
 affinity: {"podAntiAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":100,"podAffinityTerm":{"labelSelector":{"matchLabels":{"app.kubernetes.io/name":"traefik"}},"topologyKey":"kubernetes.io/hostname"}}]}}
 

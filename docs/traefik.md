@@ -24,24 +24,28 @@ bijten elkaar niet.
 1. Traefik draait naast ingress-nginx, in de namespace van de LB-Service
    (een Service kan alleen pods in zijn eigen namespace selecteren). Traefik's
    eigen Service is `ClusterIP`.
-2. De switch: alleen de `selector` en `targetPort`s van de bestaande
+2. Vóór de switch: een vergelijkingstest. Per host en pad gaan dezelfde
+   verzoeken rechtstreeks naar de Service van nginx én die van Traefik, en
+   worden status, redirect, certificaat en HSTS-header vergeleken. Pas als die
+   gelijk zijn (of een verschil bewust geaccepteerd is) volgt de switch.
+3. De switch: alleen de `selector` en `targetPort`s van de bestaande
    LoadBalancer-Service gaan naar de Traefik-pods. Het IP en de OpenStack-LB
    blijven staan. Terugdraaien is dezelfde patch andersom, zolang de
    nginx-pods nog draaien.
-3. Na een observatieperiode: `helm uninstall` van ingress-nginx. De Service en
+4. Na een observatieperiode: `helm uninstall` van ingress-nginx. De Service en
    de IngressClass `nginx` blijven staan dankzij `helm.sh/resource-policy: keep`
    (zie hieronder).
-4. Een Application `edge-<cluster>` adopteert die Service en IngressClass, met
+5. Een Application `edge-<cluster>` adopteert die Service en IngressClass, met
    `Prune=false,Delete=false` op beide objecten.
 
 ## Wie bezit wat
 
 | Waar | Wat |
 |---|---|
-| `argo/projects/ingress-migration.yaml` | AppProject: alleen de gemigreerde clusters, alleen de namespace van hun LB-Service; staat de cluster-scoped `IngressClass` toe |
+| `argo/projects/ingress-migration.yaml` | AppProject voor de gemigreerde clusters; doel-namespace is die van hun LB-Service, maar cluster-scoped objecten mogen ook (zie § Reikwijdte) |
 | `argo/applications/traefik-<cluster>.yaml` | Traefik (chart `traefik/traefik`, gepind) op dat cluster |
 | `traefik/<cluster>/values.yaml` | de values, afgeleid van de live nginx-configuratie; waarden die een nginx-instelling spiegelen noemen die in een comment |
-| `edge/<cluster>/` en `argo/applications/edge-<cluster>.yaml` | komen pas na `helm uninstall` (stap 4) |
+| `edge/<cluster>/` en `argo/applications/edge-<cluster>.yaml` | komen pas na `helm uninstall` (stap 5) |
 
 Per cluster een eigen Application-naam: één Argo CD beheert meerdere clusters.
 
@@ -65,29 +69,60 @@ terugzet.
 een PROXY-header (annotatie `loadbalancer.openstack.org/proxy-protocol` op de
 Service, `use-proxy-protocol: "true"` in de nginx-ConfigMap), dan heeft Traefik
 `ports.{web,websecure}.proxyProtocol.trustedIPs` nodig; zonder sluit elke
-verbinding direct na de switch. Een parity-test via port-forward of ClusterIP
-ziet dat niet, alleen verkeer via het publieke IP.
+verbinding direct na de switch. De vergelijkingstest gaat rechtstreeks naar de
+Services en ziet dat niet; alleen verkeer via het publieke IP laat het zien.
 
-| Cluster | PROXY-protocol | Hoe vastgesteld |
-|---|---|---|
-| test-accept | nee | geen proxy-protocol-annotatie op de Service, `use-proxy-protocol: "false"`, en TLS via het publieke IP komt direct bij de controller aan |
+| Cluster | PROXY-protocol | Vastgesteld op | Hoe |
+|---|---|---|---|
+| test-accept | nee | 2026-12-01 | `kubectl -n default get svc loadbalancer-ingress-nginx-controller -o jsonpath='{.metadata.annotations}'` (geen proxy-protocol-annotatie); `use-proxy-protocol: "false"` in de ConfigMap; `openssl s_client` op het publieke IP krijgt direct het certificaat van de controller (met PROXY-protocol zou nginx die verbinding weigeren) |
+
+**HTTP/2 gaat bij de switch bewust weer aan.** Op nginx staat HTTP/2 sinds
+2026-12-01 uit (`use-http2: "false"` in de release-values) als mitigatie voor
+de nginx2root-kwetsbaarheden CVE-2026-123007 en CVE-2026-123633, die in de
+HTTP/2-afhandeling van nginx zitten. Traefik gebruikt die code niet, en voor
+CVE-2026-118899 (de TLS 1.3-request-body-loop) helpt alleen de overstap. HTTP/2
+terugkrijgen is daarmee een van de redenen om te migreren: na de switch
+onderhandelen clients weer `h2`. Er komt dus geen TLSOption die Traefik op
+`http/1.1` vastzet.
 
 **Snippets staan aan, en dat is hier geen injectie.**
 `allowSnippetAnnotations: true` spiegelt nginx: zonder zouden de
 `server-snippet`/`configuration-snippet`-Ingresses hun gedrag verliezen.
 [gateway-api.md](gateway-api.md) noemt snippet-injectie het eigenlijke probleem
 van ingress-nginx: daar wordt de tekst letterlijk nginx-configuratie, inclusief
-Lua. Bij Traefik komt er geen tekst in een configuratie terecht: de provider
-vertaalt een vaste lijst directives naar eigen gedrag (headers zetten, `set`,
-`if`, `return`, `location`, en in `configuration-snippet` ook `rewrite`); andere
-directives worden niet uitgevoerd. Dat maakt van een snippet routering en
-headers, geen willekeurige proxyconfiguratie.
+Lua. Bij Traefik komt er geen tekst in een configuratie terecht: een snippet
+wordt geparsed en vertaald naar een eigen middleware, met een vaste lijst
+directives (Traefik v3.7, `pkg/middlewares/ingressnginx/snippet/directive_context.go`):
 
-**Timeouts.** `readTimeout: 3600s` op beide entrypoints. Bij Traefik dekt die
-het héle request inclusief body, en is het ook de enige header-timeout (nginx
-heeft daar 60s voor). 0 zou trage headers onbeperkt toestaan; de default van 60s
-breekt trage uploads af. 3600s is de langste `proxy-read-timeout` die in gebruik
-is; gechunkte Nextcloud-uploads blijven daar ver onder.
+`add_header`, `more_set_headers`, `more_clear_headers`, `more_set_input_headers`,
+`more_clear_input_headers`, `proxy_set_header`, `proxy_hide_header`,
+`proxy_method`, `auth_request_set`, `set`, `if`, `return`, `rewrite`, `allow`,
+`deny`, `expires`, en `location` (alleen in `server-snippet`).
+
+Elke directive mag alleen in bepaalde contexten (`if` niet binnen `if`,
+`proxy_set_header` niet binnen `if`). **Een directive buiten de lijst wordt niet
+overgeslagen:** de snippet-middleware kan dan niet gebouwd worden, en de
+routers van dat Ingress komen niet op. Daarom wordt elke snippet vóór de
+switch tegen deze lijst gecontroleerd. Een snippet is bij Traefik dus routering,
+headers en toegangsregels, geen willekeurige proxyconfiguratie.
+
+**Timeouts.** `readTimeout: 3600s` op beide entrypoints. Bij nginx zijn dit
+twee instellingen aan de clientkant: `client_header_timeout` en
+`client_body_timeout`, beide 60s en per leesactie, zonder limiet op het hele
+request. Traefik heeft er één, en die geldt voor het héle request inclusief
+body; het is ook de enige header-timeout.
+
+De waarde volgt uit de uploads die we toestaan. De grootste eindige
+`proxy-body-size` op test-accept is 4G (één Ingress heeft geen limiet). 4 GiB
+over een upstream van 10 Mbit/s duurt ongeveer 55 minuten; de default van 60s
+zou zo'n upload afbreken. Gechunkte Nextcloud-uploads (web, desktop, mobiel)
+blijven ver onder de 3600s.
+
+De prijs: een client kan een verbinding tot een uur openhouden door headers
+traag te sturen (slowloris). Bij nginx is dat na 60s voorbij. Een open
+verbinding kost Traefik weinig, en we accepteren dat risico; zien we misbruik,
+dan gaat de waarde omlaag en moeten grote niet-gechunkte uploads via een eigen
+entrypoint.
 `lifeCycle.graceTimeOut: 240s` (nginx' `worker-shutdown-timeout`) binnen
 `terminationGracePeriodSeconds: 300`: lopende requests krijgen bij een rollout
 de tijd. Traefik's eigen default is 10s.
@@ -104,13 +139,28 @@ de tijd. Traefik's eigen default is 10s.
 ## Reikwijdte van het AppProject
 
 De Traefik-chart heeft CRD's, ClusterRoles en ClusterRoleBindings nodig, dus
-het project staat die toe. Daarmee heeft wie in `main` van deze repo kan mergen
-in feite cluster-admin op de doelclusters. Dat is hetzelfde vertrouwensmodel
-als `cluster-infra` op het Argo CD-cluster; de bescherming zit in review en
-branch-protectie op `main`, niet in het project.
+het project staat die toe. Wie een Application in dit project kan aanmaken of
+wijzigen, heeft daarmee in feite cluster-admin op de doelclusters. Dat kan langs
+twee wegen:
+
+- **Een merge in `main`** van deze repo (review en branch-protectie).
+- **Rechtstreeks in Argo CD, zonder merge.** `sourceRepos` bevat de
+  Traefik-chartrepo, dus een Application kan de chart met inline values
+  (inclusief `extraObjects`) gebruiken. Volgens `argocd/patches/argocd-rbac-cm.yaml`
+  mogen dat `kc-admins` (`role:admin`) en het account `syncbot`
+  (`applications, create, */*` en `update, */*`).
+
+Dat is bewust zo gelaten: `kc-admins` zijn al beheerders, en `syncbot` heeft
+dezelfde rechten op het project `cluster-infra`. Wordt RBAC per project
+ingeperkt, dan hoort dit project erbij.
 
 ## Clusters
 
 | Cluster | Namespace | Stand |
 |---|---|---|
-| test-accept | `default` (release `loadbalancer`) | Traefik naast nginx; switch volgt na de parity-test |
+| test-accept | `default` (release `loadbalancer`) | Traefik naast nginx; switch volgt na de vergelijkingstest |
+
+De resource-requests van de Traefik-pods zijn overgenomen van nginx (100m CPU,
+90Mi, geen limiet): dezelfde capaciteit als vandaag. Requests zijn geen limiet,
+dus er wordt niets afgeknepen. Na de observatieperiode worden ze op echt
+verbruik bijgesteld.

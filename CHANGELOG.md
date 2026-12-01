@@ -10,7 +10,8 @@ values spiegelen en de reikwijdte van het project: [docs/traefik.md](docs/traefi
 
 Voorwerk op het cluster (Helm CLI, niet via Argo CD): ingress-nginx-chart
 4.9.1 → 4.11.8 met de handmatige afwijkingen vastgelegd in de release-values
-(`allow-snippet-annotations`, 2 replicas), daarna HTTP/2 uit en
+(`allow-snippet-annotations`, 2 replicas), daarna HTTP/2 uit (mitigatie voor
+de nginx2root-CVE's; Traefik serveert na de switch bewust weer HTTP/2) en
 `helm.sh/resource-policy: keep` op de LB-Service en de IngressClass `nginx`.
 
 ## 2026-08-31 — `open.dinkelland.nl` weer online; prevalidatie bewezen; remedie in een script

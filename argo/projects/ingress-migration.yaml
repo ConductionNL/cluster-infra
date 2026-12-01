@@ -3,13 +3,13 @@
 # ingress-nginx -> Traefik migration, one pair per cluster (see docs/traefik.md).
 #
 # Separate from "cluster-infra": that project only targets the Argo CD cluster
-# itself; this one reaches the clusters being migrated, and only the namespace
-# of their LoadBalancer Service. One destination per migrated cluster.
+# itself; this one targets the clusters being migrated. One destination per
+# cluster, with the namespace of its LoadBalancer Service.
 #
 # Real scope: the Traefik chart needs CRDs, ClusterRoles and ClusterRoleBindings,
-# so whoever can merge into this repo's main branch effectively has
-# cluster-admin on the destination clusters. Same trust model as
-# "cluster-infra" on the Argo CD cluster; protect main accordingly.
+# so whoever can create or change an Application in this project effectively
+# has cluster-admin on the destination clusters: through a merge into main,
+# or directly in Argo CD (kc-admins, syncbot). See docs/traefik.md.
 apiVersion: argoproj.io/v1alpha1
 kind: AppProject
 metadata:
